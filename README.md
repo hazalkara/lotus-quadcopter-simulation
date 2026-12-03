@@ -1,0 +1,154 @@
+# Lotus Quadcopter: Simulink Modeli ve Python Simülasyonu
+
+LOTUS çok rotorlu İHA'sı için hazırlanan **6 serbestlik dereceli quadcopter modeli ve PID kontrolcüsü**. Orijinal çalışma MATLAB/Simulink'te yapıldı. Model bu depoda blok blok **Python'a aktarıldı**, modeli uçuramayan hatalar bulundu ve düzeltilmiş hali simüle edildi.
+
+<p align="center">
+  <img src="docs/images/lotus_ucus.gif" width="95%" alt="Lotus quadcopter uçuş animasyonu">
+</p>
+<p align="center"><sub>Düzeltilmiş model: 2 m'ye kalkış, sapma (yaw), yuvarlanma (roll) ve yunuslama (pitch) komutları. Sağda irtifa, açılar ve motor hızları.</sub></p>
+
+## Kontrol yapısı
+
+```mermaid
+flowchart LR
+    R["Referanslar<br/>z = 2 m<br/>φ, θ, ψ darbeleri"] --> E((−))
+    E --> PZ[PID z]
+    E --> PF[PID φ]
+    E --> PT[PID θ]
+    E --> PS[PID ψ]
+    PZ --> FF["+ m·g<br/>÷ cosφ·cosθ"]
+    FF --> MX["Mikser<br/>4 kanal → ω₁²…ω₄²"]
+    PF --> MX
+    PT --> MX
+    PS --> SAT[Sınır] --> MX
+    MX --> MOT["Motorlar<br/>0 ≤ ω ≤ ω_max"]
+    MOT --> U["U₁ itki<br/>U₂, U₃, U₄ torklar<br/>Ωr rotor hızı"]
+    U --> PL["6-DOF gövde<br/>dinamiği"]
+    PL -->|z, φ, θ, ψ| E
+```
+
+Dört bağımsız döngü vardır: irtifa (z), yuvarlanma (φ), yunuslama (θ) ve sapma (ψ). Her PID paralel formdadır ve türev terimi N = 100 filtresiyle süzülür. Mikser, istenen kuvvet ve torkları X düzenindeki (kollar 45°) dört motorun hız karesine dağıtır.
+
+## Model
+
+**Motorlar ve kuvvetler** (b: itki katsayısı, d: sürüklenme torku katsayısı, l: kol uzunluğu):
+
+```
+U₁ = b(ω₁² + ω₂² + ω₃² + ω₄²)                     toplam itki
+U₂ = b·sin45°·(ω₁² − ω₂² − ω₃² + ω₄²)             yuvarlanma
+U₃ = b·sin45°·(ω₁² + ω₂² − ω₃² − ω₄²)             yunuslama
+U₄ = d(ω₁² − ω₂² + ω₃² − ω₄²)                     sapma
+Ωr = ω₁ − ω₂ + ω₃ − ω₄                            jiroskopik etki için
+```
+
+**Dönme dinamiği** (rotor jiroskopik terimi Jr dahil):
+
+```
+φ̈ = [ l·U₂ + Jr·Ωr·θ̇ + θ̇ψ̇(Iyy − Izz) ] / Ixx
+θ̈ = [ l·U₃ − Jr·Ωr·φ̇ + φ̇ψ̇(Izz − Ixx) ] / Iyy
+ψ̈ = [ U₄ + θ̇φ̇(Ixx − Iyy) ] / Izz
+```
+
+**Öteleme dinamiği:**
+
+```
+ẍ = (U₁/m)(sinφ·sinψ − cosφ·sinθ·cosψ)
+ÿ = (U₁/m)(cosφ·sinθ·sinψ − sinφ·cosψ)
+z̈ = (U₁/m)·cosφ·cosθ − g
+```
+
+| Parametre | Değer |
+|---|---|
+| Kütle m | 2,16 kg |
+| Kol uzunluğu l | 0,225 m |
+| Ixx, Iyy, Izz | 0,1002 · 0,0888 · 0,0642 kg·m² |
+| b, d, Jr | 0,04439 · 6,194·10⁻⁵ · 5,0·10⁻⁵ |
+| Simülasyon | 60 s, değişken adımlı RK45, maks. adım 5 ms |
+
+## Orijinal modelde bulunan hatalar
+
+`Lotus_SON.slx` olduğu gibi çalıştırıldığında araç kalkamaz ve **serbest düşüşe geçer**: 60 saniyede −17 km. Modeldeki Scope4 penceresinin kayıtlı eksen aralığı da (−190 km'ye kadar) bunu gösterir. Python'a aktarılmış model bu davranışı birebir tekrarlıyor. Sebepler:
+
+1. **Motor hızı sınırı ±1,6.** Bu sınırla maksimum itki b·4·1,6² = 0,45 N, ağırlık ise 21,2 N. Havada kalmak için gereken hız ω ≈ 10,9.
+2. **Signed Sqrt + simetrik sınır.** Mikser negatif ω² istediğinde motor "ters dönüyor" ve yine pozitif itki üretiyor. Bu, torkun işaretini bozuyor.
+3. **İrtifa döngüsü kararsız.** PID (P = 1, I = 1, D = 0) ve yerçekimi telafisi yok. Kapalı döngü karakteristiği m·s³ + Kp·s + Ki; s² terimi olmadığı için Routh ölçütüne göre kararlı olamaz.
+4. **Sapma döngüsü sönümsüz.** D = 0. Ayrıca d çok küçük olduğu için 0,2 rad'lık sapma komutu motorları doyuruyor ve irtifayı da bozuyor.
+
+`Lotus_SON.m` betiğinde de üç hata var: var olmayan `Lotus_Usman` modelini çağırıyor; `7.5*10-7` ifadesi 7,5·10⁻⁷ değil 68 ediyor; `b1` formülü ters (m·g/4 / ω² olmalı). Bu değişkenler modelde kullanılmadığı için sonucu etkilemiyorlar.
+
+## Düzeltmeler
+
+| | Orijinal | Düzeltilmiş |
+|---|---|---|
+| Motor hızı sınırı | ±1,6 | 0 … 16 (itki/ağırlık ≈ 2,1) |
+| Motor komutu | signed √ω² | √max(ω², 0): motor ters dönemez |
+| İrtifa kontrolü | PID(1, 1, 0) | PID(5, 1, 3) + m·g ileri besleme |
+| Sapma kontrolü | PID(1,8, 0,2, 0) | PID(1,8, 0,2, 0,6) + ±0,03 N·m sınır |
+| Yuvarlanma / yunuslama | PID(1,55, 0,35, 0,56) | aynı |
+
+Mikser yapısı, gövde dinamiği ve referans sinyalleri değiştirilmedi.
+
+## Sonuçlar
+
+<p align="center">
+  <img src="docs/images/irtifa_karsilastirma.png" width="95%" alt="Orijinal ve düzeltilmiş modelde irtifa">
+</p>
+
+| Ölçüt | Değer |
+|---|---|
+| İrtifa | 2 m'ye ~2 s'de çıkış, ilk aşma 2,70 m, 30–60 s aralığında hata < 3 mm |
+| Yuvarlanma takibi (0,199 rad) | oturduktan sonra hata < 2 mrad, aşma ~%25 |
+| Yunuslama takibi (0,199 rad) | oturduktan sonra hata < 1 mrad |
+| Sapma takibi (0,2 rad) | ~1 s gecikme, hata < 0,025 rad |
+
+<p align="center">
+  <img src="docs/images/aci_takibi.png" width="80%" alt="Açı takibi">
+</p>
+
+Komut geçişlerinde motorlar kısa süreli olarak sınıra (0 veya 16) dayanır; bu, d katsayısının küçüklüğünden gelen sınırlı sapma yetkisini gösterir.
+
+<p align="center">
+  <img src="docs/images/motor_hizlari.png" width="80%" alt="Motor hızları">
+</p>
+
+**Yatay kayma bir hata değildir.** Modelde x–y konum kontrolü yoktur ve senaryo aracı 30 s boyunca 0,2 rad eğik tutar. İtkinin yatay bileşeni aracı yaklaşık 2 km sürükler.
+
+<p align="center">
+  <img src="docs/images/yorunge_3b.png" width="60%" alt="3B yörünge">
+</p>
+
+## Sınırlamalar
+
+- `b` ve `d` katsayıları model birimindedir (gerçek pervane verisinden değil). Motor hızı ve tork değerleri fiziksel rpm olarak okunmamalıdır.
+- Motor dinamiği (ESC gecikmesi), sensör gürültüsü ve rüzgâr modellenmedi. Ax, Ay, Az sürüklenme katsayıları 0'dır.
+- Euler açısı modeli küçük açılar için uygundur; büyük manevralarda kuaterniyon gerekir.
+- Python aktarımı Simulink'in kendisiyle değil, model dosyasından okunan blok parametreleri ve bağlantılarıyla doğrulandı.
+
+## Çalıştırma
+
+```bash
+cd python
+pip install -r requirements.txt
+python quad_sim.py     # orijinal ve düzeltilmiş modeli karşılaştırır
+python plots.py        # docs/images altındaki grafikler
+python anim.py         # docs/images/lotus_ucus.gif
+```
+
+`quad_sim.py` içindeki `CONFIG` sözlüğünde `"original"` modu Simulink dosyasındaki parametreleri, `"fixed"` modu düzeltilmiş hali içerir.
+
+## Dosyalar
+
+| Dosya | İçerik |
+|---|---|
+| `simulink/Lotus_SON.slx`, `Lotus_SON.m` | Ana model: tam 6-DOF gövde, motorlar, 4 PID, mikser, referans sinyalleri |
+| `simulink/Lotus_1.slx`, `Lotus_pid.slx`, `Lotus_Param.m` | İlk sürümler: kazanç bloklarıyla kurulmuş PID |
+| `simulink/Lotus_BlokPid.slx` | 2 serbestlik dereceli PID bloğu denemesi |
+| `simulink/Lotus_VD.slx` | Düzlemsel (y–z–φ) basitleştirilmiş model |
+| `python/quad_sim.py` | Python'a aktarılmış model ve simülasyon |
+| `python/plots.py`, `python/anim.py` | Grafikler ve uçuş animasyonu |
+
+İlgili donanım çalışması: [flight_controller](https://github.com/hazalkara/flight_controller): LOTUS için STM32F407 tabanlı uçuş kontrol kartı.
+
+---
+
+**[Hazal Kara](https://github.com/hazalkara)**
