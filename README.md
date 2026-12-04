@@ -177,6 +177,26 @@ Sapma açısı (ψ) hesaba katıldığı için araç hangi yöne bakarsa baksın
 
 İç döngü, dış döngünün istediği açıları ~0,35 s gecikmeyle izliyor. Hareket başlarken araç ivmelenmek için eğiliyor, hedefe yaklaşırken frenlemek için ters yöne eğiliyor. 1/(cosφ·cosθ) telafisi sayesinde eğimli uçuşta irtifa korunuyor.
 
+## Kontrolcü parametreleri
+
+Tüm PID'ler Simulink'in paralel formundadır; türev terimi N = 100 filtresiyle süzülür:
+
+```
+u = Kp·e + Ki·∫e dt + Kd · N·s/(s + N) · e
+```
+
+| Döngü | Kp | Ki | Kd | ωn [rad/s] | ζ | Ek |
+|---|---|---|---|---|---|---|
+| İrtifa (z) | 5,0 | 1,0 | 3,0 | 1,52 | 0,46 | + m·g ileri besleme, ÷ cosφ·cosθ eğim telafisi |
+| Yuvarlanma (φ) | 1,55 | 0,35 | 0,56 | 3,93 | 0,71 | iç döngü |
+| Yunuslama (θ) | 1,55 | 0,35 | 0,56 | 4,18 | 0,75 | iç döngü |
+| Sapma (ψ) | 1,8 | 0,2 | 0,6 | 5,30 | 0,88 | çıkış ±0,03 N·m ile sınırlı |
+| Konum (x, y) | 1,0 | – | 2,0 (hız geri beslemesi) | 1,00 | 1,00 | dış döngü · ivme ±3 m/s² · eğim ±0,30 rad |
+
+ωn ve ζ, integral terimi ihmal edilerek her döngünün kapalı döngü ikinci derece yaklaşımından hesaplandı: ωn = √(Kp / J), ζ = Kd / (2·J·ωn). Burada J ilgili eksenin ataleti, irtifa için m, konum için 1'dir. Konum döngüsü (ωn = 1) iç açı döngülerinden (ωn ≈ 4) yaklaşık 4 kat yavaş; kademeli kontrolde iç döngünün dış döngüden belirgin şekilde hızlı olması gerekir. İrtifa döngüsündeki düşük sönüm (ζ = 0,46), kalkıştaki 2,70 m'lik aşmanın nedenidir.
+
+Motor sınırı: 0 ≤ ω ≤ 16 (model birimi). Mikser, istenen itki ve torkları ω₁² … ω₄²'ye dağıtır.
+
 ## Sınırlamalar
 
 - `b` ve `d` katsayıları model birimindedir (gerçek pervane verisinden değil). Motor hızı ve tork değerleri fiziksel rpm olarak okunmamalıdır.
