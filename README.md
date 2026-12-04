@@ -1,6 +1,6 @@
 # Lotus Quadcopter: Simulink Modeli ve Python Simülasyonu
 
-LOTUS çok rotorlu İHA'sı için hazırlanan **6 serbestlik dereceli quadcopter modeli ve PID kontrolcüsü**. Orijinal çalışma MATLAB/Simulink'te yapıldı. Model bu depoda blok blok **Python'a aktarıldı**, modeli uçuramayan hatalar bulundu ve düzeltilmiş hali simüle edildi.
+LOTUS çok rotorlu İHA'sı için hazırlanan **6 serbestlik dereceli quadcopter modeli ve PID kontrolcüsü**. Orijinal çalışma MATLAB/Simulink'te yapıldı. Model bu depoda blok blok **Python'a aktarıldı**, modeli uçuramayan hatalar bulundu ve düzeltilmiş hali simüle edildi. Ardından modele **x–y konum kontrolü** eklendi ve araç kare bir rotada uçuruldu ([Konum kontrolü](#konum-kontrolü-kademeli-kontrol)).
 
 <p align="center">
   <img src="docs/images/lotus_ucus.gif" width="95%" alt="Lotus quadcopter uçuş animasyonu">
@@ -52,10 +52,12 @@ U₄ = d(ω₁² − ω₂² + ω₃² − ω₄²)                     sapma
 **Öteleme dinamiği:**
 
 ```
-ẍ = (U₁/m)(sinφ·sinψ − cosφ·sinθ·cosψ)
+ẍ = (U₁/m)(cosφ·sinθ·cosψ + sinφ·sinψ)
 ÿ = (U₁/m)(cosφ·sinθ·sinψ − sinφ·cosψ)
 z̈ = (U₁/m)·cosφ·cosθ − g
 ```
+
+Bunlar standart ZYX dönüşümünden gelen denklemlerdir. Orijinal modelde ẍ denklemindeki sinθ teriminin işareti terstir (bkz. hata 5).
 
 | Parametre | Değer |
 |---|---|
@@ -73,6 +75,7 @@ z̈ = (U₁/m)·cosφ·cosθ − g
 2. **Signed Sqrt + simetrik sınır.** Mikser negatif ω² istediğinde motor "ters dönüyor" ve yine pozitif itki üretiyor. Bu, torkun işaretini bozuyor.
 3. **İrtifa döngüsü kararsız.** PID (P = 1, I = 1, D = 0) ve yerçekimi telafisi yok. Kapalı döngü karakteristiği m·s³ + Kp·s + Ki; s² terimi olmadığı için Routh ölçütüne göre kararlı olamaz.
 4. **Sapma döngüsü sönümsüz.** D = 0. Ayrıca d çok küçük olduğu için 0,2 rad'lık sapma komutu motorları doyuruyor ve irtifayı da bozuyor.
+5. **X ivmesi bloğunda işaret hatası.** Modelde ẍ = (U₁/m)(sinφ·sinψ − cosφ·sinθ·cosψ) olarak kurulmuş. ÿ denklemi standart dönüşümle uyumluyken x denklemindeki sinθ teriminin işareti ters. Bu hata x ve y eksenlerini birbirine uyumsuz hale getirir: istenen ivmeden açı referansı hesaplayan dönüşüm ψ = 45°'de tekilleşir ve konum kontrolü kurulamaz. Açı ve irtifa sonuçlarını etkilemez, yalnızca yatay hareketi etkiler.
 
 `Lotus_SON.m` betiğinde de üç hata var: var olmayan `Lotus_Usman` modelini çağırıyor; `7.5*10-7` ifadesi 7,5·10⁻⁷ değil 68 ediyor; `b1` formülü ters (m·g/4 / ω² olmalı). Bu değişkenler modelde kullanılmadığı için sonucu etkilemiyorlar.
 
@@ -85,8 +88,9 @@ z̈ = (U₁/m)·cosφ·cosθ − g
 | İrtifa kontrolü | PID(1, 1, 0) | PID(5, 1, 3) + m·g ileri besleme |
 | Sapma kontrolü | PID(1,8, 0,2, 0) | PID(1,8, 0,2, 0,6) + ±0,03 N·m sınır |
 | Yuvarlanma / yunuslama | PID(1,55, 0,35, 0,56) | aynı |
+| X ivmesi | −cosφ·sinθ·cosψ | +cosφ·sinθ·cosψ (standart ZYX) |
 
-Mikser yapısı, gövde dinamiği ve referans sinyalleri değiştirilmedi.
+Mikser yapısı ve referans sinyalleri değiştirilmedi. Gövde dinamiğinde yalnızca x denklemindeki işaret düzeltildi.
 
 ## Sonuçlar
 
@@ -111,11 +115,67 @@ Komut geçişlerinde motorlar kısa süreli olarak sınıra (0 veya 16) dayanır
   <img src="docs/images/motor_hizlari.png" width="80%" alt="Motor hızları">
 </p>
 
-**Yatay kayma bir hata değildir.** Modelde x–y konum kontrolü yoktur ve senaryo aracı 30 s boyunca 0,2 rad eğik tutar. İtkinin yatay bileşeni aracı yaklaşık 2 km sürükler.
+**Yatay kayma bir hata değildir.** Orijinal senaryoda x–y konum kontrolü yoktur ve araç 30 s boyunca 0,2 rad eğik tutulur. İtkinin yatay bileşeni aracı yaklaşık 2 km sürükler. Bu sorun bir sonraki bölümdeki konum kontrolüyle çözülüyor.
 
 <p align="center">
   <img src="docs/images/yorunge_3b.png" width="60%" alt="3B yörünge">
 </p>
+
+## Konum kontrolü (kademeli kontrol)
+
+<p align="center">
+  <img src="docs/images/lotus_konum_kontrolu.gif" width="95%" alt="Konum kontrolüyle kare rota uçuşu">
+</p>
+
+Orijinal modelde yalnızca irtifa ve açılar kontrol ediliyordu. Mevcut açı PID'lerinin dışına bir **x–y konum döngüsü** eklendi. Dış döngü konum hatasından istenen ivmeyi hesaplar ve bunu iç döngünün takip edeceği yuvarlanma ve yunuslama açılarına çevirir.
+
+```mermaid
+flowchart LR
+    W["Hedef nokta<br/>(x_r, y_r)"] --> E((−))
+    E --> PD["Dış döngü<br/>PD konum<br/>a = Kp·e − Kd·v"]
+    PD --> INV["Ters dönüşüm<br/>a → φ_r, θ_r<br/>(ψ'ye göre)"]
+    INV --> LIM["Eğim sınırı<br/>±0,30 rad"]
+    LIM --> IN["İç döngü<br/>φ, θ PID'leri<br/>+ mikser"]
+    IN --> PL["Gövde<br/>dinamiği"]
+    PL -->|x, y, ẋ, ẏ| E
+    PL -->|φ, θ| IN
+```
+
+**Dış döngü:** Konum hatasına orantısal, hıza türevsel etki uygulanır. İstenen ivme ±3 m/s² ile sınırlanır.
+
+```
+a_x = Kp·(x_r − x) − Kd·ẋ ,   a_y = Kp·(y_r − y) − Kd·ẏ         Kp = 1,0   Kd = 2,0
+```
+
+**Ters dönüşüm:** Küçük açılarda öteleme denklemleri ẍ ≈ g(θ·cosψ + φ·sinψ), ÿ ≈ g(θ·sinψ − φ·cosψ) olur. Bu doğrusal sistem çözülerek açı referansları elde edilir:
+
+```
+θ_r = (a_x·cosψ + a_y·sinψ) / g
+φ_r = (a_x·sinψ − a_y·cosψ) / g
+```
+
+Sapma açısı (ψ) hesaba katıldığı için araç hangi yöne bakarsa baksın doğru yöne eğilir. İç döngünün kazançları ve mikser değiştirilmedi. Dış döngü kazançları, iç döngüden yaklaşık 4 kat yavaş olacak şekilde, aşma ile oturma süresi arasında tarama yapılarak seçildi.
+
+**Senaryo:** Araç 2 m'ye kalkar ve 8 s'de bir 3 m × 3 m'lik kare rotanın köşelerine sırayla gidip her birinde bekler: (0,0) → (3,0) → (3,3) → (0,3) → (0,0).
+
+<p align="center">
+  <img src="docs/images/konum_kontrolu.png" width="95%" alt="Kare rota: üstten görünüm ve konum takibi">
+</p>
+
+| Ölçüt | Değer |
+|---|---|
+| Aşma (3 m'lik her adımda) | 2,8 cm |
+| Oturma süresi (±5 cm) | 5,3 s |
+| Rotadan sapma (dik eksende) | < 2,3 cm |
+| Uçuş sonunda konum hatası (t = 50 s) | 1,4 cm |
+| Rota boyunca irtifa sapması (t > 12 s) | < 2 cm |
+| En büyük eğim açısı | 0,21 rad (≈ 12°), sınır 0,30 rad |
+
+<p align="center">
+  <img src="docs/images/konum_ic_dongu.png" width="80%" alt="Dış döngünün istediği ve gerçekleşen açılar, irtifa">
+</p>
+
+İç döngü, dış döngünün istediği açıları ~0,35 s gecikmeyle izliyor. Hareket başlarken araç ivmelenmek için eğiliyor, hedefe yaklaşırken frenlemek için ters yöne eğiliyor. 1/(cosφ·cosθ) telafisi sayesinde eğimli uçuşta irtifa korunuyor.
 
 ## Sınırlamalar
 
@@ -132,9 +192,10 @@ pip install -r requirements.txt
 python quad_sim.py     # orijinal ve düzeltilmiş modeli karşılaştırır
 python plots.py        # docs/images altındaki grafikler
 python anim.py         # docs/images/lotus_ucus.gif
+python anim_konum.py   # docs/images/lotus_konum_kontrolu.gif
 ```
 
-`quad_sim.py` içindeki `CONFIG` sözlüğünde `"original"` modu Simulink dosyasındaki parametreleri, `"fixed"` modu düzeltilmiş hali içerir.
+`quad_sim.py` içindeki `CONFIG` sözlüğünde üç mod var: `"original"` Simulink dosyasındaki parametreleri, `"fixed"` düzeltilmiş hali, `"position"` ise konum kontrolünü içerir. Kare rotanın köşe noktaları `WAYPOINTS` listesindedir.
 
 ## Dosyalar
 
@@ -145,7 +206,7 @@ python anim.py         # docs/images/lotus_ucus.gif
 | `simulink/Lotus_BlokPid.slx` | 2 serbestlik dereceli PID bloğu denemesi |
 | `simulink/Lotus_VD.slx` | Düzlemsel (y–z–φ) basitleştirilmiş model |
 | `python/quad_sim.py` | Python'a aktarılmış model ve simülasyon |
-| `python/plots.py`, `python/anim.py` | Grafikler ve uçuş animasyonu |
+| `python/plots.py`, `python/anim.py`, `python/anim_konum.py` | Grafikler ve uçuş animasyonları |
 
 İlgili donanım çalışması: [flight_controller](https://github.com/hazalkara/flight_controller): LOTUS için STM32F407 tabanlı uçuş kontrol kartı.
 
